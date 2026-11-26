@@ -1,0 +1,7 @@
+{
+  "name": "Tirador de Certidões - GELIC GoiásFomento",
+  "description": "Ferramenta institucional da Gerência de Licitações e Contratos para emissão, conferência e consolidação das 7 certidões de regularidade por CNPJ.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
+
