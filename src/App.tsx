@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * Tirador de Certidões - GELIC / GoiásFomento
- * Painel Web sem banco de dados: Direcionamento Manual dos 7 Portais + Unificação Fiel (pypdf)
+ * Painel Web sem banco de dados: Direcionamento Manual dos 7 Portais + Unificação Fiel (pdf-lib, no navegador)
  */
 
 import React, { useState, useCallback } from 'react';
@@ -122,7 +122,7 @@ export default function App() {
                   Unificar certidões em um único PDF
                 </h3>
                 <p className="text-[13px] text-[#5b6577] leading-relaxed">
-                  Envie até <strong>8 arquivos</strong> (PDF, JPG, PNG ou DOCX), defina a ordem e gere o PDF único sem alterar QR codes ou páginas.
+                  Envie até <strong>8 arquivos</strong> (PDF, JPG ou PNG), defina a ordem e gere o PDF único sem alterar QR codes ou páginas.
                 </p>
               </div>
 
@@ -157,7 +157,7 @@ export default function App() {
       <footer className="max-w-[1400px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-3 border-t border-[#e5e2db] flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-[#5b6577] shrink-0">
         <span>GoiásFomento · GELIC — Gerência de Licitações e Contratos</span>
         <span className="font-mono text-[11px]">
-          Processamento em memória · Certidões não são salvas no servidor
+          Processamento local no navegador · Nenhum arquivo sai do seu computador
         </span>
       </footer>
 

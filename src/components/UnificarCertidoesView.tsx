@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Upload,
   ArrowUp,
@@ -7,7 +7,6 @@ import {
   GripVertical,
   FileText,
   Image as ImageIcon,
-  FileType,
   Layers,
   Download,
   ExternalLink,
@@ -23,8 +22,13 @@ import {
   limparCnpj,
 } from '../types/certidoes';
 import {
-  unificarArquivosNoNavegador,
+  MAX_ARQUIVOS,
+  MAX_BYTES_TOTAL,
   UnificacaoLocalError,
+  formatarTamanho,
+  getExtensao,
+  unificarArquivosNoNavegador,
+  validarArquivoDaFila,
 } from '../utils/unificarLocal';
 
 export interface ArquivoFila {
@@ -39,32 +43,9 @@ interface UnificarCertidoesViewProps {
   onNotificar: (tipo: 'sucesso' | 'erro' | 'info', mensagem: string) => void;
 }
 
-const MAX_ARQUIVOS = 8;
-const EXTENSOES_ACEITAS = ['.pdf', '.jpg', '.jpeg', '.png', '.docx'];
-
-function formatarTamanho(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-}
-
-function getExtensao(nome: string): string {
-  const idx = nome.lastIndexOf('.');
-  return idx >= 0 ? nome.slice(idx).toLowerCase() : '';
-}
-
 function precisaConversao(nome: string): boolean {
   const ext = getExtensao(nome);
-  return ext === '.jpg' || ext === '.jpeg' || ext === '.png' || ext === '.docx';
-}
-
-function base64ParaPdfBlob(b64: string): Blob {
-  const binStr = atob(b64);
-  const bytes = new Uint8Array(binStr.length);
-  for (let i = 0; i < binStr.length; i++) {
-    bytes[i] = binStr.charCodeAt(i);
-  }
-  return new Blob([bytes], { type: 'application/pdf' });
+  return ext === '.jpg' || ext === '.jpeg' || ext === '.png';
 }
 
 export const UnificarCertidoesView: React.FC<UnificarCertidoesViewProps> = ({
@@ -84,6 +65,13 @@ export const UnificarCertidoesView: React.FC<UnificarCertidoesViewProps> = ({
   const [resultadoBlobUrl, setResultadoBlobUrl] = useState<string | null>(null);
   const [mostrarPreview, setMostrarPreview] = useState(false);
 
+  // Libera a URL temporária do PDF gerado ao trocar de resultado ou desmontar a tela.
+  useEffect(() => {
+    return () => {
+      if (resultadoBlobUrl) URL.revokeObjectURL(resultadoBlobUrl);
+    };
+  }, [resultadoBlobUrl]);
+
   const adicionarArquivos = (lista: FileList | File[]) => {
     setErroMerge(null);
     const novos = Array.from(lista);
@@ -91,13 +79,9 @@ export const UnificarCertidoesView: React.FC<UnificarCertidoesViewProps> = ({
     const rejeitados: string[] = [];
 
     for (const file of novos) {
-      const ext = getExtensao(file.name);
-      const mimeValido =
-        file.type === 'application/pdf' ||
-        file.type === 'image/jpeg' ||
-        file.type === 'image/png';
-      if (!EXTENSOES_ACEITAS.includes(ext) && !mimeValido) {
-        rejeitados.push(file.name);
+      const erro = validarArquivoDaFila(file);
+      if (erro) {
+        rejeitados.push(erro);
         continue;
       }
       validos.push({
@@ -107,10 +91,7 @@ export const UnificarCertidoesView: React.FC<UnificarCertidoesViewProps> = ({
     }
 
     if (rejeitados.length > 0) {
-      onNotificar(
-        'erro',
-        `Formato não aceito: ${rejeitados.join(', ')}. Use PDF, JPG, PNG ou DOCX.`
-      );
+      onNotificar('erro', rejeitados.join(' '));
     }
 
     if (validos.length === 0) return;
@@ -127,7 +108,16 @@ export const UnificarCertidoesView: React.FC<UnificarCertidoesViewProps> = ({
           `Apenas os primeiros ${espacoDisponivel} arquivo(s) foram adicionados (limite de ${MAX_ARQUIVOS}).`
         );
       }
-      return [...prev, ...validos.slice(0, espacoDisponivel)];
+      const aceitos = validos.slice(0, espacoDisponivel);
+      const totalBytes = [...prev, ...aceitos].reduce((acc, item) => acc + item.file.size, 0);
+      if (totalBytes > MAX_BYTES_TOTAL) {
+        onNotificar(
+          'erro',
+          `O lote não pode somar mais de ${formatarTamanho(MAX_BYTES_TOTAL)} (limite de memória do navegador).`
+        );
+        return prev;
+      }
+      return [...prev, ...aceitos];
     });
   };
 
@@ -149,10 +139,8 @@ export const UnificarCertidoesView: React.FC<UnificarCertidoesViewProps> = ({
     onChangeArquivos([]);
     setErroMerge(null);
     setRelatorio(null);
-    if (resultadoBlobUrl) {
-      URL.revokeObjectURL(resultadoBlobUrl);
-      setResultadoBlobUrl(null);
-    }
+    setResultadoBlobUrl(null);
+    setMostrarPreview(false);
   };
 
   const baixarArquivo = (url: string, nome: string) => {
@@ -165,9 +153,6 @@ export const UnificarCertidoesView: React.FC<UnificarCertidoesViewProps> = ({
   };
 
   const concluirComSucesso = (blob: Blob, reportData: MergeReport) => {
-    if (resultadoBlobUrl) {
-      URL.revokeObjectURL(resultadoBlobUrl);
-    }
     const url = URL.createObjectURL(blob);
     const nomeSaida = reportData?.nome_arquivo_saida || 'CERTIDOES_UNIFICADAS.pdf';
 
@@ -187,77 +172,18 @@ export const UnificarCertidoesView: React.FC<UnificarCertidoesViewProps> = ({
     setIsUnificando(true);
     setErroMerge(null);
 
-    const cnpjLimpo = limparCnpj(cnpj);
-    let tentarFallbackNavegador = false;
-
     try {
-      try {
-        const formData = new FormData();
-        arquivos.forEach((item) => {
-          formData.append('files', item.file, item.file.name);
-        });
-
-        const ordem = arquivos.map((_, idx) => idx);
-        formData.append('ordem', JSON.stringify(ordem));
-
-        if (cnpjLimpo) {
-          formData.append('cnpj', cnpjLimpo);
-        }
-
-        const res = await fetch('/api/certidoes/unificar?formato=json', {
-          method: 'POST',
-          body: formData,
-          credentials: 'include',
-        });
-
-        const contentType = res.headers.get('content-type') || '';
-
-        if (res.ok && contentType.includes('application/json')) {
-          const payload = (await res.json()) as {
-            relatorio: MergeReport;
-            pdfBase64: string;
-          };
-          if (payload?.pdfBase64 && payload?.relatorio) {
-            const blob = base64ParaPdfBlob(payload.pdfBase64);
-            concluirComSucesso(blob, payload.relatorio);
-            return;
-          }
-          tentarFallbackNavegador = true;
-        } else if (res.status === 400 || res.status === 422) {
-          let msg = `Não foi possível unificar os arquivos (HTTP ${res.status}).`;
-          let arq: string | null = null;
-          try {
-            const errJson = await res.json();
-            msg = errJson.error || errJson.detail?.error || errJson.detail || msg;
-            arq = errJson.arquivo || errJson.detail?.arquivo || null;
-          } catch {
-            // mantém mensagem padrão
-          }
-          setErroMerge({ mensagem: msg, arquivo: arq });
-          onNotificar('erro', msg);
-          return;
-        } else {
-          tentarFallbackNavegador = true;
-        }
-      } catch {
-        tentarFallbackNavegador = true;
-      }
-
-      if (tentarFallbackNavegador) {
-        try {
-          const { blob, relatorio: relatorioLocal } = await unificarArquivosNoNavegador(
-            arquivos.map((item) => item.file),
-            cnpjLimpo
-          );
-          concluirComSucesso(blob, relatorioLocal);
-        } catch (err: unknown) {
-          const msg =
-            err instanceof Error ? err.message : 'Não foi possível unificar os arquivos.';
-          const arq = err instanceof UnificacaoLocalError ? err.arquivo : null;
-          setErroMerge({ mensagem: msg, arquivo: arq });
-          onNotificar('erro', msg);
-        }
-      }
+      const { blob, relatorio: relatorioLocal } = await unificarArquivosNoNavegador(
+        arquivos.map((item) => item.file),
+        limparCnpj(cnpj)
+      );
+      concluirComSucesso(blob, relatorioLocal);
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error ? err.message : 'Não foi possível unificar os arquivos.';
+      const arq = err instanceof UnificacaoLocalError ? err.arquivo : null;
+      setErroMerge({ mensagem: msg, arquivo: arq });
+      onNotificar('erro', msg);
     } finally {
       setIsUnificando(false);
     }
@@ -269,14 +195,14 @@ export const UnificarCertidoesView: React.FC<UnificarCertidoesViewProps> = ({
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2 pb-2 border-b border-[#e5e2db]">
         <div>
           <span className="eyebrow text-[#2d6a4f]">
-            UNIFICAÇÃO FIEL · PYPDF EM MEMÓRIA
+            UNIFICAÇÃO FIEL · PROCESSAMENTO LOCAL
           </span>
           <h2 className="font-display text-xl font-bold text-[#0f172a] mt-0.5">
             Juntar até {MAX_ARQUIVOS} certidões em um único PDF
           </h2>
         </div>
         <span className="text-xs font-mono text-[#5b6577]">
-          Sem capa · Sem recompressão · Arquivos descartados após o download
+          Sem capa · Sem recompressão · Nada sai do seu computador
         </span>
       </div>
 
@@ -290,7 +216,7 @@ export const UnificarCertidoesView: React.FC<UnificarCertidoesViewProps> = ({
               ref={inputRef}
               type="file"
               multiple
-              accept=".pdf,.jpg,.jpeg,.png,.docx,application/pdf,image/jpeg,image/png,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+              accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
               onChange={(e) => {
                 if (e.target.files) adicionarArquivos(e.target.files);
                 e.target.value = '';
@@ -331,7 +257,7 @@ export const UnificarCertidoesView: React.FC<UnificarCertidoesViewProps> = ({
                 <span className="text-[#1b4332] underline">selecione arquivos</span>
               </p>
               <p className="text-xs text-[#5b6577] mt-1">
-                Até {MAX_ARQUIVOS} arquivos · PDF (mantido intacto), JPG, PNG ou DOCX
+                Até {MAX_ARQUIVOS} arquivos · PDF (mantido intacto), JPG ou PNG · Word (.docx): converta para PDF antes
               </p>
             </div>
           </div>
@@ -395,8 +321,6 @@ export const UnificarCertidoesView: React.FC<UnificarCertidoesViewProps> = ({
 
                         {ext === '.pdf' ? (
                           <FileText className="w-4 h-4 text-[#1b4332] shrink-0" />
-                        ) : ext === '.docx' ? (
-                          <FileType className="w-4 h-4 text-[#2f5fa8] shrink-0" />
                         ) : (
                           <ImageIcon className="w-4 h-4 text-[#c2410c] shrink-0" />
                         )}
@@ -493,7 +417,7 @@ export const UnificarCertidoesView: React.FC<UnificarCertidoesViewProps> = ({
               {isUnificando ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>Unificando com pypdf...</span>
+                  <span>Unificando...</span>
                 </>
               ) : (
                 <>
@@ -634,18 +558,16 @@ export const UnificarCertidoesView: React.FC<UnificarCertidoesViewProps> = ({
               </h3>
               <ul className="space-y-2 list-disc list-inside text-[#334155]">
                 <li>
-                  Os PDFs originais são anexados via <code className="font-mono text-[#0f172a]">pypdf</code> (
-                  <code className="font-mono text-[#0f172a]">PdfWriter.append()</code>), mantendo QR codes, códigos de autenticidade e dimensões idênticas.
+                  As páginas dos PDFs originais são copiadas como estão (<code className="font-mono text-[#0f172a]">pdf-lib</code>), mantendo QR codes, códigos de autenticidade e dimensões idênticas.
                 </li>
                 <li>
                   Nenhuma capa, carimbo, marca d'água, numeração ou recompressão é aplicada.
                 </li>
                 <li>
-                  Imagens (<code className="font-mono">.jpg</code>/<code className="font-mono">.png</code>) e{' '}
-                  <code className="font-mono">.docx</code> são convertidos apenas para entrar no lote; os PDFs permanecem intactos.
+                  Imagens (<code className="font-mono">.jpg</code>/<code className="font-mono">.png</code>) viram uma página cada, apenas para entrar no lote; os PDFs permanecem intactos. Arquivos Word (<code className="font-mono">.docx</code>) devem ser salvos como PDF antes.
                 </li>
                 <li>
-                  Todo o processamento ocorre dentro de uma única requisição e os arquivos originais são descartados imediatamente após o download.
+                  Todo o processamento ocorre no seu navegador: nenhum arquivo é enviado ou armazenado. Assinaturas digitais criptográficas dos PDFs originais não são preservadas no arquivo unificado.
                 </li>
               </ul>
             </div>
