@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/banner.svg" alt="Tirador de Certidões: sete portais oficiais, um único PDF, tudo no navegador" width="100%">
+</p>
+
 # Tirador de Certidões — GELIC / GoiásFomento
 
 Aplicação web **estática** da **GELIC (Gerência de Licitações e Contratos)** da **GoiásFomento** para apoiar a obtenção manual das certidões de regularidade de entidades e municípios a partir de um CNPJ e para **unificá-las em um único PDF**.
@@ -32,6 +36,8 @@ src/
   types/certidoes.ts              # catálogo dos 7 portais, validação e máscara de CNPJ
   utils/unificarLocal.ts          # motor de unificação (pdf-lib)
 tests/                            # testes do motor e do CNPJ
+public/                           # favicon (SVG + PNG), apple-touch-icon e imagens da marca
+docs/banner.svg                   # banner deste README
 ```
 
 ## Executar localmente

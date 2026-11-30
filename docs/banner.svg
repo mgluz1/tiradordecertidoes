@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 360" role="img" aria-labelledby="t d">
+  <title id="t">Tirador de Certidões</title>
+  <desc id="d">Banner do Tirador de Certidões, da GELIC da GoiásFomento: sete certidões reunidas em um único PDF, tudo no navegador.</desc>
+  <defs>
+    <linearGradient id="fundo" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0f1d16"/>
+      <stop offset="1" stop-color="#1b4332"/>
+    </linearGradient>
+    <clipPath id="recorte"><rect width="1280" height="360" rx="20"/></clipPath>
+  </defs>
+
+  <g clip-path="url(#recorte)">
+    <rect width="1280" height="360" fill="url(#fundo)"/>
+
+    <!-- Folhas empilhadas: as certidões viram um único PDF -->
+    <g transform="translate(900 52)">
+      <rect x="64" y="0" width="200" height="252" rx="10" fill="#2d6a4f" opacity=".45" transform="rotate(7 164 126)"/>
+      <rect x="32" y="8" width="200" height="252" rx="10" fill="#2d6a4f" opacity=".7" transform="rotate(3 132 134)"/>
+      <path d="M10 14h140l50 50v196a10 10 0 0 1-10 10H20a10 10 0 0 1-10-10V24a10 10 0 0 1 10-10z" fill="#f8f7f4"/>
+      <path d="M150 14l50 50h-40a10 10 0 0 1-10-10z" fill="#b87d2b"/>
+      <g fill="#cfcac0">
+        <rect x="34" y="96" width="132" height="8" rx="4"/>
+        <rect x="34" y="118" width="104" height="8" rx="4"/>
+        <rect x="34" y="140" width="120" height="8" rx="4"/>
+      </g>
+      <circle cx="100" cy="212" r="30" fill="#1b4332"/>
+      <path d="M85 212l11 11 20-24" fill="none" stroke="#86d6a8" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+
+    <!-- Texto -->
+    <g fill="#f8f7f4">
+      <text x="72" y="130" font-family="Georgia, 'Times New Roman', serif" font-size="68" font-weight="700" letter-spacing="-1">Tirador de Certidões</text>
+      <text x="74" y="176" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="24" fill="#b9d9c6">Gerência de Licitações e Contratos da GoiásFomento</text>
+      <text x="74" y="236" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="30" font-weight="600">Sete portais oficiais. Um único PDF.</text>
+      <text x="74" y="276" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="22" fill="#86d6a8">Tudo no seu navegador: nenhum arquivo sai do seu computador.</text>
+    </g>
+
+    <!-- Faixa de sete segmentos (uma por certidão); a última, completa, em ocre -->
+    <g>
+      <rect x="0"    y="345" width="178" height="15" fill="#2d6a4f"/>
+      <rect x="183"  y="345" width="178" height="15" fill="#2d6a4f"/>
+      <rect x="366"  y="345" width="178" height="15" fill="#2d6a4f"/>
+      <rect x="549"  y="345" width="178" height="15" fill="#2d6a4f"/>
+      <rect x="732"  y="345" width="178" height="15" fill="#2d6a4f"/>
+      <rect x="915"  y="345" width="178" height="15" fill="#2d6a4f"/>
+      <rect x="1098" y="345" width="182" height="15" fill="#b87d2b"/>
+    </g>
+  </g>
+</svg>
