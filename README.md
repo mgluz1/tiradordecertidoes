@@ -66,7 +66,7 @@ Configuração para qualquer hospedagem estática:
 - **Vercel:** importe o repositório; o preset *Vite* já vem preenchido com os valores acima.
 - **Netlify:** *Add new site → Import an existing project*; a Netlify detecta o Vite e usa `npm run build` e `dist`.
 
-Não é necessário `netlify.toml`, `vercel.json`, funções serverless nem regras de redirecionamento: a aplicação é uma página única.
+O `netlify.toml` (apenas `npm run build` e `dist`) garante a pasta correta também em deploys por upload/CLI, que não a detectam sozinhos; com o repositório conectado, a Netlify já detectaria o Vite. Não são necessários `vercel.json`, funções serverless nem regras de redirecionamento: a aplicação é uma página única.
 
 ## Formatos e limites
 
