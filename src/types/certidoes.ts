@@ -208,7 +208,7 @@ export function limparCnpj(valor: string): string {
 }
 
 /**
- * Pré-visualização no cliente do tipo provável pelo nome do arquivo (espelha certidoes/merge.py).
+ * Pré-visualização no cliente do tipo provável pelo nome do arquivo.
  * Apenas informativo — nunca usado para reordenar.
  */
 export function identificarTipoProvavelPreview(nomeArquivo: string): string {

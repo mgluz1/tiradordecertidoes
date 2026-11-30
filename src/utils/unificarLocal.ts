@@ -5,38 +5,98 @@ import {
   identificarTipoProvavelPreview,
 } from '../types/certidoes';
 
+/**
+ * Motor de unificação do Tirador de Certidões.
+ *
+ * Todo o processamento acontece no navegador, em memória, com `pdf-lib`.
+ * Nenhum arquivo é enviado pela rede nem gravado em armazenamento persistente.
+ */
+
+export const MAX_ARQUIVOS = 8;
+export const MAX_BYTES_POR_ARQUIVO = 25 * 1024 * 1024; // 25 MB
+export const MAX_BYTES_TOTAL = 100 * 1024 * 1024; // 100 MB somados
+
+export const EXTENSOES_ACEITAS = ['.pdf', '.jpg', '.jpeg', '.png'];
+
 const FRASE_FIDELIDADE = 'Nada foi alterado, redimensionado ou recomprimido.';
 
 export class UnificacaoLocalError extends Error {
   arquivo: string | null;
   constructor(mensagem: string, arquivo: string | null = null) {
     super(mensagem);
+    this.name = 'UnificacaoLocalError';
     this.arquivo = arquivo;
   }
 }
 
-function getExtensao(nome: string): string {
+type TipoArquivo = 'pdf' | 'jpg' | 'png';
+
+export function getExtensao(nome: string): string {
   const idx = nome.lastIndexOf('.');
   return idx >= 0 ? nome.slice(idx).toLowerCase() : '';
 }
 
-function gerarNomeSaida(cnpj?: string): string {
-  const digitos = (cnpj || '').replace(/\D/g, '');
-  if (!digitos) return 'CERTIDOES_UNIFICADAS.pdf';
-  const hoje = new Date().toISOString().slice(0, 10);
-  return `CERTIDOES_UNIFICADAS_${digitos}_${hoje}.pdf`;
+export function formatarTamanho(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+export function gerarNomeSaida(cnpj?: string, hoje: Date = new Date()): string {
+  const limpo = (cnpj || '').replace(/[^0-9A-Za-z]/g, '').toUpperCase();
+  if (!limpo) return 'CERTIDOES_UNIFICADAS.pdf';
+  return `CERTIDOES_UNIFICADAS_${limpo}_${hoje.toISOString().slice(0, 10)}.pdf`;
 }
 
 /**
- * Unificação fiel executada diretamente no navegador via `pdf-lib` (`copyPages`),
- * utilizada como contingência automática caso a requisição ao servidor seja
- * bloqueada por proxy/sessão/rede.
+ * Verificação rápida (sem ler o conteúdo) usada ao adicionar arquivos na fila:
+ * extensão, vazio e limite de tamanho por arquivo. Retorna a mensagem de erro ou null.
+ */
+export function validarArquivoDaFila(file: Pick<File, 'name' | 'size'>): string | null {
+  const ext = getExtensao(file.name);
+  if (ext === '.docx' || ext === '.doc') {
+    return `'${file.name}' é um documento do Word. Converta para PDF antes de enviar.`;
+  }
+  if (!EXTENSOES_ACEITAS.includes(ext)) {
+    return `Formato não aceito: '${file.name}'. Use PDF, JPG ou PNG.`;
+  }
+  if (file.size === 0) {
+    return `O arquivo '${file.name}' está vazio (0 bytes).`;
+  }
+  if (file.size > MAX_BYTES_POR_ARQUIVO) {
+    return `O arquivo '${file.name}' tem ${formatarTamanho(file.size)} e excede o limite de ${formatarTamanho(MAX_BYTES_POR_ARQUIVO)} por arquivo.`;
+  }
+  return null;
+}
+
+function bytesComecamCom(bytes: Uint8Array, assinatura: number[], deslocamento = 0): boolean {
+  if (bytes.length < deslocamento + assinatura.length) return false;
+  return assinatura.every((b, i) => bytes[deslocamento + i] === b);
+}
+
+/** Identifica o tipo real pelo conteúdo (não confia só na extensão). */
+function detectarTipo(bytes: Uint8Array): TipoArquivo | null {
+  if (bytesComecamCom(bytes, [0xff, 0xd8, 0xff])) return 'jpg';
+  if (bytesComecamCom(bytes, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) return 'png';
+  // O cabeçalho %PDF- pode vir após alguns bytes de lixo (limite da especificação: 1024).
+  const inicio = new TextDecoder('latin1').decode(bytes.subarray(0, 1024));
+  if (inicio.includes('%PDF-')) return 'pdf';
+  return null;
+}
+
+/**
+ * Unificação fiel executada diretamente no navegador via `pdf-lib` (`copyPages`).
  *
- * Regras preservadas:
- * - Copia páginas originais como estão (sem capa, marca d'água, numeração ou recompressão).
- * - Preserva rigorosamente a ordem definida pelo usuário.
- * - Detecta PDF criptografado ou corrompido indicando o nome exato do arquivo.
- * - Valida a soma exata das páginas no PDF resultante.
+ * - Copia as páginas originais como estão: sem capa, marca d'água, numeração,
+ *   bookmarks ou recompressão de conteúdo.
+ * - Converte apenas imagens (JPG/PNG) em uma página do tamanho da imagem.
+ * - Preserva rigorosamente a ordem recebida (definida pelo usuário).
+ * - Rejeita PDF criptografado, corrompido, vazio ou formato incompatível,
+ *   informando o nome exato do arquivo.
+ * - Confere a soma exata das páginas no PDF resultante.
+ *
+ * Limitação: assinaturas digitais criptográficas não são preservadas, pois o
+ * documento resultante é um novo arquivo.
  */
 export async function unificarArquivosNoNavegador(
   arquivos: File[],
@@ -45,6 +105,16 @@ export async function unificarArquivosNoNavegador(
   if (!arquivos.length) {
     throw new UnificacaoLocalError('Envie ao menos 1 arquivo para unificar.');
   }
+  if (arquivos.length > MAX_ARQUIVOS) {
+    throw new UnificacaoLocalError(`Limite máximo de ${MAX_ARQUIVOS} arquivos por unificação.`);
+  }
+
+  const totalBytes = arquivos.reduce((acc, f) => acc + f.size, 0);
+  if (totalBytes > MAX_BYTES_TOTAL) {
+    throw new UnificacaoLocalError(
+      `O lote soma ${formatarTamanho(totalBytes)} e excede o limite de ${formatarTamanho(MAX_BYTES_TOTAL)}. Remova arquivos ou unifique em duas etapas.`
+    );
+  }
 
   const outDoc = await PDFDocument.create();
   const itens: MergeReportItem[] = [];
@@ -52,63 +122,56 @@ export async function unificarArquivosNoNavegador(
 
   for (const file of arquivos) {
     const nome = file.name;
-    const ext = getExtensao(nome);
-    const buffer = await file.arrayBuffer();
 
-    if (!buffer || buffer.byteLength === 0) {
-      throw new UnificacaoLocalError(`O arquivo '${nome}' está vazio (0 bytes).`, nome);
+    const erroBasico = validarArquivoDaFila(file);
+    if (erroBasico) {
+      throw new UnificacaoLocalError(erroBasico, nome);
     }
 
-    if (ext === '.docx') {
+    const buffer = await file.arrayBuffer();
+    const tipo = detectarTipo(new Uint8Array(buffer));
+    const ext = getExtensao(nome);
+
+    if (!tipo) {
       throw new UnificacaoLocalError(
-        `O arquivo '${nome}' é .docx e requer conversão no servidor com LibreOffice. Salve o documento como PDF e tente novamente.`,
+        `O arquivo '${nome}' está corrompido ou não é um PDF, JPG ou PNG válido.`,
+        nome
+      );
+    }
+    if ((ext === '.pdf') !== (tipo === 'pdf')) {
+      throw new UnificacaoLocalError(
+        `O conteúdo de '${nome}' não corresponde à extensão do arquivo.`,
         nome
       );
     }
 
-    if (
-      ext === '.jpg' ||
-      ext === '.jpeg' ||
-      ext === '.png' ||
-      file.type === 'image/jpeg' ||
-      file.type === 'image/png'
-    ) {
+    if (tipo === 'jpg' || tipo === 'png') {
       try {
-        const isPng = ext === '.png' || file.type === 'image/png';
-        const img = isPng
-          ? await outDoc.embedPng(buffer)
-          : await outDoc.embedJpg(buffer);
+        const img = tipo === 'png' ? await outDoc.embedPng(buffer) : await outDoc.embedJpg(buffer);
         const page = outDoc.addPage([img.width, img.height]);
         page.drawImage(img, { x: 0, y: 0, width: img.width, height: img.height });
-        somaPaginas += 1;
-        itens.push({
-          nome,
-          tipo_provavel: identificarTipoProvavelPreview(nome),
-          paginas: 1,
-          convertido: true,
-        });
-        continue;
       } catch {
-        throw new UnificacaoLocalError(
-          `Arquivo de imagem corrompido ou ilegível: '${nome}'.`,
-          nome
-        );
+        throw new UnificacaoLocalError(`Arquivo de imagem corrompido ou ilegível: '${nome}'.`, nome);
       }
-    }
-
-    if (ext !== '.pdf' && file.type !== 'application/pdf') {
-      throw new UnificacaoLocalError(
-        `Formato não suportado para '${nome}'. Envie PDF, JPG, PNG ou DOCX.`,
-        nome
-      );
+      somaPaginas += 1;
+      itens.push({
+        nome,
+        tipo_provavel: identificarTipoProvavelPreview(nome),
+        paginas: 1,
+        convertido: true,
+      });
+      continue;
     }
 
     let srcDoc: PDFDocument;
+    let numPaginas: number;
     try {
       srcDoc = await PDFDocument.load(buffer, { ignoreEncryption: false });
+      numPaginas = srcDoc.getPageCount();
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message.toLowerCase() : '';
-      if (msg.includes('encrypt')) {
+      // As classes de erro do pdf-lib não suportam `instanceof`; usa-se a mensagem.
+      const mensagem = err instanceof Error ? err.message : '';
+      if (/encrypt/i.test(mensagem)) {
         throw new UnificacaoLocalError(
           `O PDF '${nome}' está criptografado/protegido por senha e não pode ser unificado.`,
           nome
@@ -120,12 +183,19 @@ export async function unificarArquivosNoNavegador(
       );
     }
 
-    const numPaginas = srcDoc.getPageCount();
     if (numPaginas < 1) {
       throw new UnificacaoLocalError(`O arquivo '${nome}' não contém nenhuma página.`, nome);
     }
 
-    const copiedPages = await outDoc.copyPages(srcDoc, srcDoc.getPageIndices());
+    let copiedPages;
+    try {
+      copiedPages = await outDoc.copyPages(srcDoc, srcDoc.getPageIndices());
+    } catch {
+      throw new UnificacaoLocalError(
+        `Não foi possível ler as páginas de '${nome}'. O arquivo pode estar corrompido.`,
+        nome
+      );
+    }
     for (const p of copiedPages) {
       outDoc.addPage(p);
     }
@@ -140,8 +210,7 @@ export async function unificarArquivosNoNavegador(
   }
 
   const pdfBytes = await outDoc.save({ useObjectStreams: false });
-  const verificador = await PDFDocument.load(pdfBytes);
-  const totalFinal = verificador.getPageCount();
+  const totalFinal = (await PDFDocument.load(pdfBytes)).getPageCount();
 
   if (totalFinal !== somaPaginas) {
     throw new UnificacaoLocalError(
