@@ -1,77 +1,51 @@
-# Tirador de Certidões - GELIC / GoiásFomento
+# Tirador de Certidões — GELIC / GoiásFomento
 
-Ferramenta local desenvolvida para a **GELIC (Gerência de Licitações e Contratos)** da **GoiásFomento - Agência de Fomento de Goiás S.A.**, destinada à coleta, validação e consolidação dos **7 documentos de regularidade jurídica e fiscal** a partir de um CNPJ (com suporte aos padrões numérico e alfanumérico).
+Painel web stateless (sem banco de dados) da **GELIC — Gerência de Licitações e Contratos (GoiásFomento)** com:
 
----
-
-## As 7 Saídas Obrigatórias
-
-1. **`01_FGTS.pdf`** — FGTS, Certificado de Regularidade do FGTS (CRF) (*Caixa Econômica Federal*)
-2. **`02_FGTS_VALIDADA.pdf`** — FGTS, Histórico do Empregador (*Caixa Econômica Federal*)
-3. **`03_RECEITA_FEDERAL.pdf`** — Certidão Negativa de Débitos Federais e Dívida Ativa da União (*RFB / PGFN*)
-4. **`04_TRABALHISTA.pdf`** — Certidão Negativa de Débitos Trabalhistas (CNDT) (*Tribunal Superior do Trabalho - TST*)
-5. **`05_SEFAZ.pdf`** — Certidão de Débito Inscrito em Dívida Ativa Estadual (*SEFAZ Goiás*)
-6. **`06_TRIBUTOS_MUNICIPAIS.pdf`** — Certidão Negativa de Tributos Municipais (*Prefeitura de Goiânia - SCCER*)
-7. **`07_CADIN.pdf`** — Declaração de Inexistência de Registro no CADIN Estadual (*SEFAZ Goiás*)
+1. **Direcionamento Manual dos 7 Portais Oficiais** (cópia rápida de CNPJ numérico/alfanumérico e abertura direta dos links corretos).
+2. **Unificar Certidões (`certidoes/merge.py`)** — junta até **8 arquivos** (`.pdf`, `.jpg`, `.jpeg`, `.png`, `.docx`) em um único PDF **sem alterar absolutamente nada** nas páginas originais (QR codes e códigos de autenticidade preservados), usando `pypdf` (`PdfWriter.append()`).
 
 ---
 
-## Modos de Operação
+## Portais Oficiais de Emissão
 
-### 1. Manual Assistido (Prioridade Máxima)
-- Abre os portais em 1 clique (individual ou todos simultaneamente).
-- Copia o CNPJ para a área de transferência com ou sem máscara.
-- Área de arrastar e soltar (drag-and-drop) no cartão de cada certidão.
-- **Validação Rigorosa**: O sistema abre o PDF, verifica que ele possui páginas reais e texto/imagem antes de marcar como "OK".
-- Renomeia e salva diretamente na estrutura:
-  ```
-  certidoes/<CNPJ>/01_FGTS.pdf
-  certidoes/<CNPJ>/02_FGTS_VALIDADA.pdf
-  ...
-  ```
-
-### 2. Automático (Playwright - Navegador Visível)
-- Execução controlada via `python cert_fgts.py <CNPJ>`.
-- Perfil persistente para manter sessão.
-- **Resolução Ética de Captchas**: Se detectar captcha de imagem (ex: Goiânia SCCER) ou hCaptcha/reCAPTCHA, o script traz a janela do navegador para a frente e aguarda o operador resolver manualmente, sem tentar burlar.
-- Em caso de bloqueio WAF ou falha, salva screenshot e HTML em `_debug/` e permite continuar via Manual Assistido sem perder o progresso.
-
-### 3. API (Plugável)
-- Suporta provedores externos (Direct Data, Conecta gov.br) configuráveis via variáveis de ambiente em `.env`.
+1. **01 — FGTS (CRF)**: `https://consulta-crf.caixa.gov.br/consultacrf/pages/consultaEmpregador.jsf`
+2. **02 — FGTS (Histórico / Validada)**: `https://consulta-crf.caixa.gov.br/consultacrf/pages/consultaEmpregador.jsf`
+3. **03 — Receita Federal / PGFN**: `https://servicos.receitafederal.gov.br/servico/certidoes/#/home/cnpj`
+4. **04 — Trabalhista (CNDT / TST)**: `https://www.tst.jus.br/certidao1`
+5. **05 — SEFAZ-GO (Estadual)**: `https://www.sefaz.go.gov.br/Certidao/Emissao/`
+6. **06 — Tributos Municipais (Goiânia - SCCER)**: `https://www.goiania.go.gov.br/sistemas/sccer/asp/sccer00300f0.asp`
+7. **07 — CADIN Estadual (Goiás)**: `https://cdn-consultas.sefaz.go.gov.br/cdn-consultas/pendencia/report/DeclaracaoCADIN`
 
 ---
 
-## Como Executar a Aplicação
+## Módulo `certidoes/merge.py` (Fidelidade e Privacidade)
 
-### Ambiente Windows:
-Dê duplo clique em `run.bat` ou execute no terminal:
-```cmd
-run.bat
-```
+- **Função pura**: `unificar_certidoes(arquivos, ordem=None, cnpj=None) -> tuple[bytes, Relatorio]`
+- **Preservação total**: usa `pypdf.PdfWriter.append(reader, import_outline=False)`. Não recomprime, não converte PDFs para imagem, não reescala e não adiciona capa, carimbo, numeração ou bookmarks.
+- **Validação estrita**: rejeita PDFs criptografados (`CertidaoCriptografadaError`), corrompidos (`CertidaoCorrompidaError`) e divergência na soma de páginas (`ContagemDePaginasError`), indicando exatamente qual arquivo falhou.
+- **Conversão seletiva**: converte somente `.jpg`/`.png` (via `img2pdf`) e `.docx` (via LibreOffice headless `soffice --headless --convert-to pdf`), marcando `convertido=True` no relatório. PDFs originais permanecem intactos.
+- **Privacidade**: todo o processamento acontece dentro de uma única requisição em memória (`BytesIO`) ou em diretório temporário imediatamente removido ao final. Nenhuma certidão é salva no servidor ou em banco de dados, e o conteúdo dos documentos nunca é gravado em logs.
+- **Nome de saída**: `CERTIDOES_UNIFICADAS_<CNPJ>_<AAAA-MM-DD>.pdf` (ou `CERTIDOES_UNIFICADAS.pdf` sem CNPJ).
 
-### Ambiente Linux / macOS:
+---
+
+## Suporte a `.docx` (LibreOffice opcional)
+
+A conversão de arquivos `.docx` requer o **LibreOffice** instalado no sistema (`soffice` no `PATH`):
+
+- **Linux (Debian/Ubuntu)**: `sudo apt-get install -y libreoffice-writer`
+- **Windows / macOS**: instalar o LibreOffice e incluir o executável `soffice` no `PATH`.
+
+Caso o LibreOffice não esteja instalado e um `.docx` seja enviado, o módulo lança `ConversaoDocxIndisponivelError` com uma mensagem clara orientando a instalação ou o envio em PDF.
+
+---
+
+## Executando os Testes (`pytest`)
+
 ```bash
-chmod +x run.sh
-./run.sh
+pip install -r requirements.txt
+pytest -v
 ```
 
-A interface estará disponível em: **`http://127.0.0.1:3000`**.
-
----
-
-## Como Recalibrar Seletores dos Portais
-
-Os portais governamentais passam por atualizações periódicas de layout. Todos os seletores estão isolados em `certidoes.yaml` e no cabeçalho de cada script Python.
-
-Para recalibrar os seletores com o gravador do Playwright:
-```bash
-playwright codegen https://consulta-crf.caixa.gov.br/consultacrf/pages/consultaEmpregador.jsf
-```
-Basta copiar os novos seletores e atualizar o arquivo `certidoes.yaml`.
-
----
-
-## Consolidação dos Documentos
-
-- **Baixar ZIP da Pasta**: Gera um arquivo compactado com os PDFs já organizados e um arquivo `LEIA-ME_GELIC.txt` com o resumo e dados da entidade.
-- **Juntar em um Único PDF**: Compila todas as certidões em sequência precedidas pela **Folha de Rosto Oficial da GELIC/GoiásFomento**, contendo a relação de documentos, situação, validade e códigos de autenticidade para instrução processual.
+Os testes em `tests/test_merge.py` usam `reportlab` e `Pillow` para validar contagem de páginas, ordem personalizada, PDF criptografado, arquivo corrompido, fidelidade binária do stream de conteúdo e `mediabox`, conversão de `.jpg` e tratamento de `.docx` sem LibreOffice.

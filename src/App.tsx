@@ -3,350 +3,168 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * Tirador de Certidões - GELIC / GoiásFomento
- * Design inspirado na arquitetura editorial e minimalista de conciliador.chiarelli.dev
+ * Painel Web sem banco de dados: Direcionamento Manual dos 7 Portais + Unificação Fiel (pypdf)
  */
 
-import React, { useState, useEffect, useCallback } from 'react';
-import { Header } from './components/Header';
+import React, { useState, useCallback } from 'react';
+import { Header, ActiveTab } from './components/Header';
 import { CnpjControlBar } from './components/CnpjControlBar';
 import { CertidaoCard } from './components/CertidaoCard';
-import { PdfViewerModal } from './components/PdfViewerModal';
-import { HistoricoModal, ItemHistoricoCnpj } from './components/HistoricoModal';
+import { UnificarCertidoesView, ArquivoFila } from './components/UnificarCertidoesView';
 import {
   CertidaoCodigo,
-  CertidaoState,
-  ModoEmissao,
   CERTIDOES_CATALOGO,
   LISTA_CODIGOS_CERTIDOES,
   limparCnpj,
-  mascararCnpj,
 } from './types/certidoes';
-import {
-  AlertCircle,
-  CheckCircle2,
-  Info,
-  Shield,
-  Layers,
-  Lock,
-} from 'lucide-react';
+import { AlertCircle, CheckCircle2, Info, Layers, ArrowRight } from 'lucide-react';
 
 export default function App() {
-  const [cnpj, setCnpj] = useState<string>('00.000.000/0001-91');
-  const [razaoSocial, setRazaoSocial] = useState<string>('Banco do Brasil S.A.');
-  const [isLoading, setIsLoading] = useState<boolean>(false);
-  const [isLoadingAction, setIsLoadingAction] = useState<boolean>(false);
-  const [toast, setToast] = useState<{ tipo: 'sucesso' | 'erro' | 'info'; mensagem: string } | null>(null);
+  const [activeTab, setActiveTab] = useState<ActiveTab>('portais');
+  const [cnpj, setCnpj] = useState<string>('');
+  const [marcadas, setMarcadas] = useState<Partial<Record<CertidaoCodigo, boolean>>>({});
+  const [arquivosLote, setArquivosLote] = useState<ArquivoFila[]>([]);
+  const [toast, setToast] = useState<{
+    tipo: 'sucesso' | 'erro' | 'info';
+    mensagem: string;
+  } | null>(null);
 
-  // Estado das 7 certidões
-  const [certidoes, setCertidoes] = useState<Record<CertidaoCodigo, CertidaoState>>(() => {
-    const inicial: any = {};
-    for (const codigo of LISTA_CODIGOS_CERTIDOES) {
-      const config = CERTIDOES_CATALOGO[codigo];
-      inicial[codigo] = {
-        codigo,
-        filename: config.nomeArquivoPadrao,
-        status: 'pendente',
-        modo: config.modoPadrao,
-        hasFile: false,
-      };
-    }
-    return inicial;
-  });
-
-  // Modais
-  const [modalPdfCodigo, setModalPdfCodigo] = useState<CertidaoCodigo | null>(null);
-  const [isHistoricoOpen, setIsHistoricoOpen] = useState<boolean>(false);
-  const [historicoItens, setHistoricoItens] = useState<ItemHistoricoCnpj[]>([]);
-
-  // Carrega histórico de CNPJs
-  const carregarHistorico = useCallback(async () => {
-    try {
-      const res = await fetch('/api/cnpjs');
-      if (res.ok) {
-        const data = await res.json();
-        setHistoricoItens(data);
-      }
-    } catch (e) {
-      console.error('Falha ao carregar histórico:', e);
-    }
-  }, []);
-
-  // Notificação toast temporária
-  const exibirToast = (tipo: 'sucesso' | 'erro' | 'info', mensagem: string) => {
-    setToast({ tipo, mensagem });
-    setTimeout(() => {
-      setToast((atual) => (atual?.mensagem === mensagem ? null : atual));
-    }, 4000);
-  };
-
-  // Carrega certidões do CNPJ informado
-  const carregarCertidoesCnpj = useCallback(async (cnpjParaCarregar: string) => {
-    const limpo = limparCnpj(cnpjParaCarregar);
-    if (!limpo || limpo.length < 14) return;
-
-    setIsLoading(true);
-    try {
-      const res = await fetch(`/api/certidoes/${limpo}`);
-      if (res.ok) {
-        const data = await res.json();
-        if (data.razaoSocial && !razaoSocial) {
-          setRazaoSocial(data.razaoSocial);
-        }
-        setCertidoes(data.certidoes);
-      }
-    } catch (err: any) {
-      console.error('Erro ao buscar certidões:', err);
-    } finally {
-      setIsLoading(false);
-    }
-  }, [razaoSocial]);
-
-  useEffect(() => {
-    carregarHistorico();
-  }, [carregarHistorico]);
-
-  useEffect(() => {
-    const limpo = limparCnpj(cnpj);
-    if (limpo.length === 14) {
-      carregarCertidoesCnpj(limpo);
-    }
-  }, [cnpj, carregarCertidoesCnpj]);
-
-  // Salvar dados do CNPJ
-  const handleSalvarCnpj = async () => {
-    const limpo = limparCnpj(cnpj);
-    if (!limpo) return;
-
-    try {
-      const res = await fetch('/api/cnpjs', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ cnpj: limpo, razaoSocial }),
-      });
-      if (res.ok) {
-        exibirToast('sucesso', 'Cadastro do CNPJ atualizado com sucesso no banco de dados.');
-        carregarHistorico();
-      }
-    } catch (e) {
-      exibirToast('erro', 'Falha ao salvar dados do CNPJ.');
-    }
-  };
-
-  // Upload manual assistido de PDF
-  const handleUploadFile = async (codigo: CertidaoCodigo, file: File) => {
-    const limpo = limparCnpj(cnpj);
-    if (!limpo) {
-      throw new Error('Informe um CNPJ antes de anexar a certidão.');
-    }
-
-    const formData = new FormData();
-    formData.append('file', file);
-
-    const res = await fetch(`/api/upload/${limpo}/${codigo}`, {
-      method: 'POST',
-      body: formData,
-    });
-
-    const data = await res.json();
-
-    if (!res.ok) {
-      throw new Error(data.error || 'Falha ao validar e salvar o arquivo.');
-    }
-
-    exibirToast(
-      'sucesso',
-      `Certidão [${CERTIDOES_CATALOGO[codigo].numero}] anexada e validada!`
-    );
-
-    await carregarCertidoesCnpj(limpo);
-    await carregarHistorico();
-  };
-
-  // Exclusão de arquivo
-  const handleDeleteFile = async (codigo: CertidaoCodigo) => {
-    const limpo = limparCnpj(cnpj);
-    if (!limpo) return;
-
-    try {
-      const res = await fetch(`/api/files/${limpo}/${codigo}`, {
-        method: 'DELETE',
-      });
-      if (res.ok) {
-        exibirToast('info', `Certidão [${CERTIDOES_CATALOGO[codigo].numero}] removida.`);
-        await carregarCertidoesCnpj(limpo);
-        await carregarHistorico();
-      }
-    } catch (e) {
-      exibirToast('erro', 'Falha ao remover arquivo.');
-    }
-  };
-
-  // Mudança de modo
-  const handleChangeModo = (codigo: CertidaoCodigo, modo: ModoEmissao) => {
-    setCertidoes((prev) => ({
-      ...prev,
-      [codigo]: {
-        ...prev[codigo],
-        modo,
-      },
-    }));
-  };
-
-  // Executar automação Playwright
-  const handleExecutarAutomatico = async (codigo: CertidaoCodigo) => {
-    const limpo = limparCnpj(cnpj);
-    if (!limpo) return;
-
-    setIsLoadingAction(true);
-    try {
-      const res = await fetch(`/api/executar-automatico/${limpo}/${codigo}`, {
-        method: 'POST',
-      });
-      const data = await res.json();
-      if (res.ok) {
-        exibirToast(
-          'info',
-          `Playwright: ${data.mensagem}`
-        );
-      }
-    } catch (e) {
-      exibirToast('erro', 'Falha ao acionar automação.');
-    } finally {
-      setIsLoadingAction(false);
-    }
-  };
-
-  // Salvar metadados editados no modal
-  const handleSaveMetadata = async (
-    codigo: CertidaoCodigo,
-    dados: {
-      dataValidade?: string;
-      situacao?: string;
-      codigoAutenticidade?: string;
-      observacoes?: string;
-    }
-  ) => {
-    const limpo = limparCnpj(cnpj);
-    if (!limpo) return;
-
-    const res = await fetch(`/api/certidoes/${limpo}/${codigo}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(dados),
-    });
-
-    if (res.ok) {
-      await carregarCertidoesCnpj(limpo);
-      await carregarHistorico();
-    }
-  };
-
-  // Abrir todos os portais
-  const handleAbrirTodosPortais = () => {
-    const limpo = limparCnpj(cnpj);
-    if (limpo) {
-      navigator.clipboard.writeText(limpo);
-    }
-
-    const portais = [
-      CERTIDOES_CATALOGO['01_FGTS'].url,
-      CERTIDOES_CATALOGO['03_RECEITA_FEDERAL'].url,
-      CERTIDOES_CATALOGO['04_TRABALHISTA'].url,
-      CERTIDOES_CATALOGO['05_SEFAZ'].url,
-      CERTIDOES_CATALOGO['06_TRIBUTOS_MUNICIPAIS'].url,
-      CERTIDOES_CATALOGO['07_CADIN'].url,
-    ];
-
-    portais.forEach((url) => {
-      window.open(url, '_blank');
-    });
-
-    exibirToast(
-      'info',
-      'Portais governamentais abertos em abas. CNPJ copiado para a área de transferência.'
-    );
-  };
-
-  // Emitir automáticos
-  const handleEmitirAutomaticos = async () => {
-    const limpo = limparCnpj(cnpj);
-    if (!limpo) return;
-
-    exibirToast(
-      'info',
-      'Acionando emissão automática Playwright para o FGTS (01 CRF e 02 Histórico).'
-    );
-    await handleExecutarAutomatico('01_FGTS');
-  };
-
-  // Download do ZIP
-  const handleDownloadZip = () => {
-    const limpo = limparCnpj(cnpj);
-    if (!limpo) return;
-    window.location.href = `/api/download-zip/${limpo}`;
-    exibirToast('sucesso', 'Download do arquivo ZIP iniciado...');
-  };
-
-  // Compilar em PDF Único
-  const handleCompilarPdf = () => {
-    const limpo = limparCnpj(cnpj);
-    if (!limpo) return;
-    window.location.href = `/api/compilar-pdf/${limpo}`;
-    exibirToast(
-      'sucesso',
-      'Compilando PDF único com Folha de Rosto Oficial da GELIC...'
-    );
-  };
-
-  const proximaCertidaoPendente = LISTA_CODIGOS_CERTIDOES.find(
-    (c) => certidoes[c]?.status !== 'ok'
+  const exibirToast = useCallback(
+    (tipo: 'sucesso' | 'erro' | 'info', mensagem: string) => {
+      setToast({ tipo, mensagem });
+      setTimeout(() => {
+        setToast((atual) => (atual?.mensagem === mensagem ? null : atual));
+      }, 3800);
+    },
+    []
   );
 
-  const totalOk = LISTA_CODIGOS_CERTIDOES.filter((c) => certidoes[c]?.status === 'ok').length;
-
-  const focarCertidao = (codigo: CertidaoCodigo) => {
-    const elemento = document.getElementById(`card-${codigo}`);
-    if (elemento) {
-      elemento.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      elemento.classList.add('ring-2', 'ring-[#1b4332]');
-      setTimeout(() => {
-        elemento.classList.remove('ring-2', 'ring-[#1b4332]');
-      }, 2000);
+  const handleAbrirPortalComCopia = (codigo: CertidaoCodigo) => {
+    const cfg = CERTIDOES_CATALOGO[codigo];
+    const limpo = limparCnpj(cnpj);
+    if (limpo) {
+      navigator.clipboard.writeText(limpo).catch(() => {});
     }
+    window.open(cfg.url, '_blank', 'noopener,noreferrer');
+    exibirToast(
+      'info',
+      limpo
+        ? `Portal ${cfg.numero} aberto e CNPJ copiado.`
+        : `Portal ${cfg.numero} (${cfg.orgao}) aberto em nova aba.`
+    );
   };
 
+  const handleToggleBaixada = (codigo: CertidaoCodigo) => {
+    setMarcadas((prev) => ({ ...prev, [codigo]: !prev[codigo] }));
+  };
+
+  const handleLimparSessao = () => {
+    setCnpj('');
+    setMarcadas({});
+    setArquivosLote([]);
+    exibirToast('info', 'Sessão limpa para nova consulta.');
+  };
+
+  const totalMarcadas = LISTA_CODIGOS_CERTIDOES.filter((c) => marcadas[c]).length;
+  const temDadosNaSessao =
+    limparCnpj(cnpj).length > 0 || totalMarcadas > 0 || arquivosLote.length > 0;
+
   return (
-    <div className="min-h-screen bg-[#f8f7f4] flex flex-col font-body selection:bg-[#d3e4d8] selection:text-[#1b4332]">
-      {/* Cabeçalho */}
+    <div className="min-h-screen bg-[#f8f7f4] flex flex-col font-body text-[#0f172a]">
       <Header
-        totalOk={totalOk}
-        totalCertidoes={7}
-        onOpenHistorico={() => setIsHistoricoOpen(true)}
-        historicoCount={historicoItens.length}
+        activeTab={activeTab}
+        onChangeTab={setActiveTab}
+        totalMarcadas={totalMarcadas}
+        totalArquivosLote={arquivosLote.length}
+        onLimparSessao={handleLimparSessao}
+        temDadosNaSessao={temDadosNaSessao}
       />
 
-      {/* Barra de Controle de CNPJ */}
       <CnpjControlBar
         cnpj={cnpj}
         onChangeCnpj={setCnpj}
-        razaoSocial={razaoSocial}
-        onChangeRazaoSocial={setRazaoSocial}
-        onSalvarCnpj={handleSalvarCnpj}
-        certidoes={certidoes}
-        onAbrirTodosPortais={handleAbrirTodosPortais}
-        onEmitirAutomaticos={handleEmitirAutomaticos}
-        onDownloadZip={handleDownloadZip}
-        onCompilarPdf={handleCompilarPdf}
-        isLoadingAction={isLoadingAction}
-        proximaCertidaoPendente={proximaCertidaoPendente}
-        onFocarCertidao={focarCertidao}
+        onIrParaUnificar={() => setActiveTab('unificar')}
+        totalMarcadas={totalMarcadas}
+        mostrarAcoesPortais={activeTab === 'portais'}
       />
 
-      {/* Toast Flutuante */}
+      {activeTab === 'portais' ? (
+        <main className="flex-1 max-w-[1400px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-4 flex flex-col gap-3.5">
+          <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-1 pb-2 border-b border-[#e5e2db] shrink-0">
+            <div className="flex items-baseline gap-2.5 flex-wrap">
+              <h2 className="font-display text-lg font-bold text-[#0f172a]">
+                Portais oficiais de regularidade
+              </h2>
+              <span className="eyebrow text-[#2d6a4f]">7 CERTIDÕES · MANUAL</span>
+            </div>
+            <p className="text-xs text-[#5b6577]">
+              Clique em <strong>Abrir portal</strong> para copiar o CNPJ e ir direto ao órgão emissor.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 lg:grid-rows-2 gap-4 flex-1 lg:max-h-[560px]">
+            {LISTA_CODIGOS_CERTIDOES.map((codigo) => (
+              <CertidaoCard
+                key={codigo}
+                config={CERTIDOES_CATALOGO[codigo]}
+                cnpj={cnpj}
+                marcadaBaixada={Boolean(marcadas[codigo])}
+                onToggleBaixada={handleToggleBaixada}
+                onAbrirPortalComCopia={handleAbrirPortalComCopia}
+              />
+            ))}
+
+            {/* 8º card: transição natural para unificar as certidões baixadas */}
+            <aside className="bg-[#f3f1ec]/80 border border-[#e5e2db] rounded-[14px] p-4 sm:p-5 flex flex-col justify-between gap-4 h-full">
+              <div className="space-y-2">
+                <span className="eyebrow text-[#2d6a4f] block">08 · PASSO FINAL</span>
+                <h3 className="font-display text-[17px] font-bold text-[#0f172a] leading-snug">
+                  Unificar certidões em um único PDF
+                </h3>
+                <p className="text-[13px] text-[#5b6577] leading-relaxed">
+                  Envie até <strong>8 arquivos</strong> (PDF, JPG, PNG ou DOCX), defina a ordem e gere o PDF único sem alterar QR codes ou páginas.
+                </p>
+              </div>
+
+              <div className="pt-3 border-t border-[#e5e2db] flex items-center justify-between gap-2">
+                <span className="text-xs font-mono text-[#5b6577] tabular-nums">
+                  {totalMarcadas}/7 marcadas
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('unificar')}
+                  className="btn-primary-green h-9 px-3.5 text-xs inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                >
+                  <Layers className="w-3.5 h-3.5" />
+                  <span>Unificar</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </aside>
+          </div>
+        </main>
+      ) : (
+        <main className="flex-1">
+          <UnificarCertidoesView
+            cnpj={cnpj}
+            arquivos={arquivosLote}
+            onChangeArquivos={setArquivosLote}
+            onNotificar={exibirToast}
+          />
+        </main>
+      )}
+
+      <footer className="max-w-[1400px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-3 border-t border-[#e5e2db] flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-[#5b6577] shrink-0">
+        <span>GoiásFomento · GELIC — Gerência de Licitações e Contratos</span>
+        <span className="font-mono text-[11px]">
+          Processamento em memória · Certidões não são salvas no servidor
+        </span>
+      </footer>
+
       {toast && (
-        <div className="fixed bottom-6 right-6 z-50 animate-in slide-in-from-bottom-3 duration-300">
+        <div className="fixed bottom-5 right-5 z-50">
           <div
-            className={`px-4 py-3 rounded-[8px] shadow-lg border text-xs font-medium flex items-center gap-2 max-w-md ${
+            className={`px-4 py-2.5 rounded-[8px] shadow-lg border text-xs font-medium flex items-center gap-2 max-w-md ${
               toast.tipo === 'sucesso'
                 ? 'bg-[#e7f0e9] border-[#d3e4d8] text-[#1b4332]'
                 : toast.tipo === 'erro'
@@ -361,102 +179,6 @@ export default function App() {
           </div>
         </div>
       )}
-
-      {/* Conteúdo Principal: Grid das 7 Certidões */}
-      <main className="flex-1 max-w-[1360px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
-        {/* Título da Seção */}
-        <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-2 border-b border-[#e5e2db] pb-3">
-          <div>
-            <span className="eyebrow text-[#2d6a4f]">HABILITAÇÃO FISCAL E TRABALHISTA</span>
-            <h2 className="font-display text-xl font-bold text-[#0f172a] mt-0.5">
-              Relação dos 7 Documentos Exigidos
-            </h2>
-          </div>
-          <p className="text-xs text-[#5b6577] font-mono">
-            Arquivos armazenados localmente em: <span className="text-[#0f172a]">certidoes/&lt;CNPJ&gt;/</span>
-          </p>
-        </div>
-
-        {/* Grid dos 7 Cartões */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-          {LISTA_CODIGOS_CERTIDOES.map((codigo) => (
-            <CertidaoCard
-              key={codigo}
-              config={CERTIDOES_CATALOGO[codigo]}
-              state={certidoes[codigo]}
-              cnpj={cnpj}
-              onUploadFile={handleUploadFile}
-              onDeleteFile={handleDeleteFile}
-              onViewPdf={(cod) => setModalPdfCodigo(cod)}
-              onChangeModo={handleChangeModo}
-              onExecutarAutomatico={handleExecutarAutomatico}
-              isProcessing={isLoadingAction}
-            />
-          ))}
-        </div>
-
-        {/* Bloco de Rastreabilidade e Arquitetura Local */}
-        <div className="bg-white border border-[#e5e2db] rounded-[14px] p-6 shadow-sm">
-          <div className="flex items-center gap-2 mb-3">
-            <Shield className="w-4 h-4 text-[#1b4332]" />
-            <h3 className="font-display text-sm font-bold text-[#0f172a]">
-              Arquitetura de Segurança & Processamento Local · GELIC
-            </h3>
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6 text-xs text-[#5b6577] leading-relaxed">
-            <div className="space-y-1">
-              <p className="font-semibold text-[#0f172a] flex items-center gap-1.5 font-mono text-[11px] uppercase">
-                <Lock className="w-3.5 h-3.5 text-[#2d6a4f]" />
-                1. Sem Vazamento de Dados
-              </p>
-              <p>
-                Os relatórios, certidões e CNPJs são consultados e processados exclusivamente na máquina do operador de TI. Nenhum documento é enviado para servidores em nuvem.
-              </p>
-            </div>
-            <div className="space-y-1">
-              <p className="font-semibold text-[#0f172a] flex items-center gap-1.5 font-mono text-[11px] uppercase">
-                <Layers className="w-3.5 h-3.5 text-[#2d6a4f]" />
-                2. Validação Rigorosa de Páginas
-              </p>
-              <p>
-                Nenhum PDF é marcado como regular sem passar pela leitura do cabeçalho binário, contagem real de páginas e verificação de prazos de validade.
-              </p>
-            </div>
-            <div className="space-y-1">
-              <p className="font-semibold text-[#0f172a] flex items-center gap-1.5 font-mono text-[11px] uppercase">
-                <CheckCircle2 className="w-3.5 h-3.5 text-[#2d6a4f]" />
-                3. Folha de Rosto Compilada
-              </p>
-              <p>
-                O botão de compilação gera um documento PDF único já com a Folha de Rosto Oficial da GELIC, pronto para inclusão direta no processo administrativo.
-              </p>
-            </div>
-          </div>
-        </div>
-      </main>
-
-      {/* Modal de Pré-visualização do PDF */}
-      {modalPdfCodigo && (
-        <PdfViewerModal
-          isOpen={true}
-          onClose={() => setModalPdfCodigo(null)}
-          cnpj={limparCnpj(cnpj)}
-          codigo={modalPdfCodigo}
-          certidaoState={certidoes[modalPdfCodigo]}
-          onSaveMetadata={handleSaveMetadata}
-        />
-      )}
-
-      {/* Modal de Histórico de CNPJs */}
-      <HistoricoModal
-        isOpen={isHistoricoOpen}
-        onClose={() => setIsHistoricoOpen(false)}
-        itens={historicoItens}
-        onSelecionarCnpj={(novoCnpj) => {
-          setCnpj(mascararCnpj(novoCnpj));
-          carregarCertidoesCnpj(novoCnpj);
-        }}
-      />
     </div>
   );
 }
